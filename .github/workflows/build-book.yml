@@ -9,12 +9,12 @@ on:
         description: "نام کتاب (به هر زبانی — فارسی یا انگلیسی)"
         required: true
         type: string
-      gemini_api_key:
-        description: "کلید Google AI (Gemini) — برای متن، تحلیل و ترجمه. اگر خالی بماند از سکرت GEMINI_API_KEY خوانده می‌شود."
+      cloudflare_api_token:
+        description: "کلید Cloudflare Workers AI (رایگان، روزی ~۵۰ تصویر). اگر خالی بماند از سکرت CLOUDFLARE_API_TOKEN خوانده می‌شود."
         required: false
         type: string
-      cloudflare_api_token:
-        description: "کلید Cloudflare Workers AI (تصویرسازیِ رایگان). اگر خالی بماند از سکرت CLOUDFLARE_API_TOKEN خوانده می‌شود."
+      gemini_api_key:
+        description: "کلید Google AI (Gemini، رایگان برای متن / فریمیوم برای تصویر). اگر خالی بماند از سکرت GEMINI_API_KEY خوانده می‌شود."
         required: false
         type: string
       summary_percent:
@@ -92,8 +92,13 @@ jobs:
           BOOK_NAME: ${{ inputs.book_name }}
           SUMMARY_PERCENT: ${{ inputs.summary_percent || '0' }}
         run: |
-          test -n "$GEMINI_KEY" || { echo "کلید API خالی است. سکرت GEMINI_API_KEY را بسازید یا فیلد ورودی را پر کنید."; exit 1; }
           test -n "$BOOK_NAME" || { echo "نام کتاب خالی است."; exit 1; }
+          if [ -z "$GEMINI_KEY" ]; then
+            echo "هشدار: کلید Gemini خالی است؛ کتاب بدونِ تحلیل/ترجمه ساخته می‌شود."
+          fi
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "هشدار: کلید Cloudflare خالی است؛ جای انیمیشن، صفحه‌ی جای‌گذار می‌آید."
+          fi
           case "$SUMMARY_PERCENT" in
             ''|*[!0-9]*) echo "درصد خلاصه‌سازی باید یک عدد بین ۰ تا ۹۵ باشد (دریافت: «$SUMMARY_PERCENT»)."; exit 1 ;;
           esac

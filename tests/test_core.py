@@ -501,10 +501,53 @@ def test_get_source_text_all_sources_empty(tmp_path, monkeypatch):
                         lambda *a, **k: (None, None))
     monkeypatch.setattr(ts, "fetch_from_any_source",
                         lambda *a, **k: (None, None))
+    # حتی بازگوییِ هوش مصنوعی هم ممکن نیست → تنها حالتِ خطا
+    monkeypatch.setattr(ts, "write_retelling", lambda *a, **k: "")
     client = ScriptedClient()
     with pytest.raises(ts.ManualTextRequired) as exc:
         ts.get_source_text(client, None, "Unknown Book XYZ", "en", mdir)
     assert "manuscripts/unknown-book-xyz-en.txt" in str(exc.value)
+
+
+def test_ai_retelling_is_the_last_resort(tmp_path, monkeypatch):
+    # هیچ منبعی نیست، ولی مدل می‌تواند کتاب را بازگو کند → کتاب ساخته می‌شود
+    mdir = tmp_path / "manuscripts"
+    mdir.mkdir()
+    monkeypatch.setattr(ts, "find_public_domain_text",
+                        lambda *a, **k: (None, None))
+    monkeypatch.setattr(ts, "find_archive_text",
+                        lambda *a, **k: (None, None))
+    monkeypatch.setattr(ts, "fetch_from_any_source",
+                        lambda *a, **k: (None, None))
+    client = ScriptedClient(
+        lambda c, cfg: text_response("بازگوییِ کتاب. " * 100))
+    text, norm, meta = ts.get_source_text(
+        client, None, "Unknown Book XYZ", "fa", mdir)
+    assert meta["source"] == "ai_retelling"
+    assert meta["lang"] == "fa"
+    assert "بازگوییِ کتاب" in text
+
+
+def test_translation_failure_keeps_source_text(tmp_path, monkeypatch):
+    # کلیدی برای ترجمه نیست → کتاب به زبانِ متنِ اصلی ساخته می‌شود، نه خطا
+    mdir = tmp_path / "manuscripts"
+    mdir.mkdir()
+    novel = ("It was a bright cold day in April and the clocks were "
+             "striking thirteen. ") * 60
+    monkeypatch.setattr(ts, "find_public_domain_text",
+                        lambda *a, **k: (novel, {"title": "x"}))
+
+    def handler(contents, config):
+        if "ترجمه" in contents:
+            raise RuntimeError("کلید API تنظیم نشده است")
+        return text_response("ok")
+
+    client = ScriptedClient(handler)
+    text, norm, meta = ts.get_source_text(
+        client, None, "Some English Novel", "fa", mdir)
+    assert meta["translation_failed"] is True
+    assert meta["lang"] == "en"                 # زبانِ واقعیِ متن
+    assert "clocks were striking" in text      # متن حذف نشده است
 
 
 def test_get_source_text_auto_keeps_title_language(tmp_path, monkeypatch):

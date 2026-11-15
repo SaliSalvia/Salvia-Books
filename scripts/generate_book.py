@@ -36,6 +36,24 @@ import summarize
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+class _DisabledClient:
+    """
+    جایگزینِ کلاینت وقتی کلید API داده نشده یا خراب است.
+
+    ساختِ کتاب نباید به‌خاطرِ نبودِ کلید متوقف شود: تحلیل/خلاصه/ترجمه انجام
+    نمی‌شود، ولی متن و PDF ساخته می‌شوند (تصویر از بک‌اندِ رایگان، وگرنه
+    صفحه‌ی جای‌گذار).
+    """
+
+    class _Models:
+        @staticmethod
+        def generate_content(*args, **kwargs):
+            raise RuntimeError("کلید API تنظیم نشده است")
+
+    def __init__(self):
+        self.models = self._Models()
+
+
 def _render_pdf(*, workdir, out_dir, slug, lang, title, author, blurb, sections,
                 logo_uri, github_url, alt_title=""):
     """
@@ -65,9 +83,16 @@ def _render_pdf(*, workdir, out_dir, slug, lang, title, author, blurb, sections,
             out_html_path=html_path, line_cap=line_cap,
             contents_rows=contents_rows,
         )
-        overflow = render.html_to_pdf(html_path, pdf_path,
-                                      metadata=metadata,
-                                      outline=layout.get("outline"))
+        try:
+            overflow = render.html_to_pdf(html_path, pdf_path,
+                                          metadata=metadata,
+                                          outline=layout.get("outline"))
+        except Exception as exc:
+            print(f"هشدار: تبدیل HTML به PDF ناموفق بود "
+                  f"({type(exc).__name__}: {exc})؛ تلاش دوباره ...")
+            if attempt >= render.MAX_ATTEMPTS - 1:
+                raise
+            continue
         if not overflow:
             break
         # دو نوع سرریز داریم و درمانِ هرکدام فرق دارد: صفحه‌های مقدمه (فهرست)
@@ -112,13 +137,16 @@ def main():
     args = parser.parse_args()
 
     api_key = (args.api_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        parser.error("--api-key خالی است و متغیر محیطی GEMINI_API_KEY هم تنظیم نشده.")
     if not args.title.strip():
         parser.error("--title نمی‌تواند خالی باشد.")
 
     started = time.monotonic()
-    client = genai.Client(api_key=api_key)
+    if api_key:
+        client = genai.Client(api_key=api_key)
+    else:
+        print("هشدار: کلیدی برای Gemini داده نشده؛ تحلیل، خلاصه، ترجمه و کپشن "
+              "انجام نمی‌شود و کتاب با متنِ خام ساخته می‌شود.")
+        client = _DisabledClient()
 
     workdir = REPO_ROOT / "_build" / slugify(args.title)
     img_dir = workdir / "images"
@@ -227,6 +255,8 @@ def main():
         "lang": lang,
         "source": meta.get("source"),
         "translated": bool(meta.get("translated")),
+        "translation_failed": bool(meta.get("translation_failed")),
+        "found_lang": meta.get("found_lang"),
         "characters": len(text),
         "characters_source": characters_source,
         "summary_percent": percent,

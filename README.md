@@ -107,9 +107,12 @@
 | فیلد | مثال | توضیح |
 |---|---|---|
 | نام کتاب | `شازده کوچولو` | زبانِ PDF همین است |
-| کلید Google AI | `AIza...` | متن، تحلیل، خلاصه و ترجمه |
-| کلید Cloudflare | `cfut_...` | فقط برای تصویرِ رایگان |
+| کلید Cloudflare | `cfut_...` | رایگان — فقط برای تصویر |
+| کلید Google AI | `AIza...` | فریمیم — متن، تحلیل، خلاصه، ترجمه |
 | درصد خلاصه‌سازی | `0` یا `30` | ۰ = کامل، ۱ تا ۹۵ = فشرده‌سازی |
+
+هر دو کلید اختیاری‌اند: اگر یکی را نداشته باشید، کتاب باز هم ساخته می‌شود (جدولِ
+پایین را ببینید).
 
 **قدم ۴ — دانلود.**
 وقتی اجرا سبز شد، پایینِ همان صفحه در بخش **Artifacts** فایل
@@ -117,6 +120,22 @@
 
 > این کار معمولاً بین ۱۰ تا ۴۰ دقیقه طول می‌کشد (به تعداد تصویرها بستگی دارد).
 > عجله نکنید و صفحه را نبندید؛ خودش تا آخر می‌رود.
+
+## هیچ‌وقت شکست نمی‌خورد: زنجیرهٔ جایگزین‌ها
+
+هر مرحله یک یا چند راهِ جایگزین دارد، پس اجرا با خطای یک سرویس متوقف نمی‌شود و
+PDF نهایی ساخته می‌شود:
+
+| مرحله | اگر شکست بخورد |
+|---|---|
+| کلید API | کتاب بدونِ هوش مصنوعی ساخته می‌شود (متنِ خام + صفحهٔ جای‌گذار) |
+| پیدا کردنِ متن | کتاب با هوش مصنوعی از روی عنوان و نویسنده بازگو می‌شود |
+| ترجمه | کتاب به زبانِ متنِ پیدا‌شده ساخته می‌شود (متن حذف نمی‌شود) |
+| خلاصه‌سازی | همان تکه با متنِ اصلی حفظ می‌شود |
+| تحلیلِ بخش | عنوان/کپشنِ پیش‌فرض ساخته می‌شود |
+| تصویر | Gemini → Cloudflare → صفحهٔ جای‌گذار (با کپشن) |
+| ساخت PDF | صفحه‌بندی با سقفِ کمتر دوباره انجام می‌شود |
+| خطای موقتِ اکشن | تا سه بار از همان کش ادامه می‌دهد |
 
 ## زبان، خلاصه‌سازی و نسخهٔ دوزبانه
 
@@ -362,9 +381,11 @@ workflow [📖 Build Book](https://github.com/SaliSalvia/Salvia-Books/actions/wo
 | Field | Example | What it does |
 |---|---|---|
 | Book title | `The Little Prince` | Sets the PDF language |
-| Google AI key | `AIza...` | Text, analysis, summary, translation |
-| Cloudflare key | `cfut_...` | Free image generation only |
+| Cloudflare key | `cfut_...` | Free — images only |
+| Google AI key | `AIza...` | Freemium — text, analysis, summary, translation |
 | Summary percent | `0` or `30` | 0 = full text, 1–95 = condensation |
+
+Both keys are optional: with one missing the book is still built (see the table below).
 
 **Step 4 — Download.**
 When the run turns green, download `book-<number>` from the **Artifacts** section at
@@ -372,6 +393,22 @@ the bottom of the run page. The PDF is inside.
 
 > A run usually takes 10–40 minutes depending on the number of illustrations. Keep
 > the page open; the workflow finishes on its own.
+
+## It never fails: the fallback chain
+
+Every stage has one or more substitutes, so a single failing service never stops the
+run and the final PDF is always produced:
+
+| Stage | If it fails |
+|---|---|
+| API key | The book is built without AI (raw text + placeholder pages) |
+| Finding the text | The AI retells the book from its title and author |
+| Translation | The book is built in the found text's language (nothing is dropped) |
+| Summarization | That chunk keeps its original text |
+| Section analysis | Default title/caption is used |
+| Image | Gemini → Cloudflare → captioned placeholder page |
+| PDF build | Pagination is retried with a smaller line cap |
+| Transient Action failure | Up to three attempts, resuming from the cache |
 
 ## Language, summarization and bilingual editions
 

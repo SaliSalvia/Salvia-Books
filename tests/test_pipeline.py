@@ -127,6 +127,33 @@ def test_auto_language_follows_the_typed_title(tmp_path, monkeypatch):
     assert report["overflow_pages"] == []
 
 
+def test_builds_pdf_without_any_api_key(tmp_path, monkeypatch):
+    # هیچ کلیدی نیست: نه کلاینت ساخته می‌شود، نه خطایی رخ می‌دهد؛ PDF ساخته می‌شود
+    _prepare(tmp_path)
+    monkeypatch.setattr(generate_book, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
+    monkeypatch.setattr(generate_book.genai, "Client",
+                        lambda **k: pytest.fail("بدون کلید نباید کلاینت ساخته شود"))
+
+    def fake_html_to_pdf(html_path, pdf_path, *, metadata=None, outline=None):
+        Path(pdf_path).write_bytes(b"%PDF-1.4\n")
+        return []
+
+    monkeypatch.setattr(render, "html_to_pdf", fake_html_to_pdf)
+    monkeypatch.setattr(sys, "argv", [
+        "generate_book.py", "--title", "The Little Prince", "--api-key", "",
+    ])
+    generate_book.main()
+
+    pdfs = list((tmp_path / "output").glob("*.pdf"))
+    assert len(pdfs) == 1
+    report = _report(tmp_path)
+    assert report["translation_failed"] is True   # نام انگلیسی، متن دستیِ فارسی
+    assert report["lang"] == "fa"                 # کتاب به زبانِ متن می‌ماند
+    assert report["overflow_pages"] == []
+
+
 def test_overflow_detector_flags_clipped_page(tmp_path):
     # اگر متن از کادر بیرون بزند، باید شناسایی شود (وگرنه بی‌صدا بریده می‌شود)
     html = (f'<html dir="rtl"><head><meta charset="utf-8"><style>'

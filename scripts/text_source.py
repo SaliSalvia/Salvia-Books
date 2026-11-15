@@ -141,8 +141,15 @@ def _fill(prompt: str, **values) -> str:
 # ---------------------------------------------------------------------------
 
 def normalize_title(client, models, raw_title: str) -> dict:
+    """عنوان/نویسنده را استاندارد می‌کند؛ اگر مدل در دسترس نبود، خودِ عنوان
+    ورودی استفاده می‌شود (نرمال‌سازی هرگز نباید ساختِ کتاب را بکُشد)."""
     prompt = _fill(TITLE_NORMALIZE_PROMPT, raw_title=raw_title)
-    data = llm.generate_json(client, models, prompt)
+    try:
+        data = llm.generate_json(client, models, prompt)
+    except Exception as exc:
+        print(f"هشدار: نرمال‌سازیِ عنوان ممکن نشد "
+              f"({type(exc).__name__}); از خودِ عنوان استفاده می‌شود.")
+        data = {}
     if not isinstance(data, dict):
         data = {}
     out = {
@@ -788,6 +795,30 @@ def fetch_from_any_source(query, target_lang=None, *, validate=None,
 # مرحله‌ی ۶: ترجمه‌ی تازه به فارسی (در صورت نیاز)
 # ---------------------------------------------------------------------------
 
+RETOLD_PROMPT = """
+کتابی با عنوان «<<TITLE>>» (نویسنده: <<AUTHOR>>) در هیچ منبع آزادی پیدا نشد.
+متنِ رواییِ فشرده‌ای از این کتاب به زبان <<LANG>> بنویس که خواننده را با آن
+آشنا کند: حدود ۶ تا ۸ هزار نویسه، پیوسته و ادبی، با شخصیت‌ها و رویدادهای
+اصلی و پایانِ اثر. اگر کتاب را نمی‌شناسی، بر اساسِ عنوان و author فضایی
+با همین حال‌وهوا بساز و آن را در پایان یک پاراگراف کوتاه صریحاً «بازگوییِ
+آزاد بر پایهٔ عنوان» معرفی کن. هیچ توضیحِ دیگری اضافه نکن.
+"""
+
+
+def write_retelling(client, models, title: str, author: str, lang: str) -> str:
+    """بازگوییِ متنی از روی عنوان، وقتی هیچ متن آزادی پیدای نشد."""
+    prompt = (RETOLD_PROMPT.replace("<<TITLE>>", str(title))
+                          .replace("<<AUTHOR>>", str(author or "نامعلوم"))
+                          .replace("<<LANG>>",
+                                   "فارسی" if lang == "fa" else "English"))
+    try:
+        return llm.generate_text(client, models, prompt, budget_s=300.0).strip()
+    except Exception as exc:
+        print(f"هشدار: بازگوییِ هوش مصنوعی هم ممکن نشد "
+              f"({type(exc).__name__}: {exc}).")
+        return ""
+
+
 TRANSLATE_ANY_PROMPT = """
 متنِ زیر بخشی از یک کتاب است. آن را به زبان <<LANG>> ترجمه کن و همان‌موقع
 ویرایش و پولیش کن.
@@ -937,17 +968,30 @@ def get_source_text(client, model_name: str, raw_title: str, target_lang: str,
                     if found_lang != target_lang:
                         print(f"متنِ دستی {found_lang} است و کتاب باید "
                               f"{target_lang} باشد؛ در حال ترجمه با Gemini ...")
-                        content = translate_text(client, models, content,
-                                                 target_lang)
-                        meta["translated"] = True
+                        try:
+                            content = translate_text(client, models, content,
+                                                     target_lang)
+                            meta["translated"] = True
+                        except Exception as exc:
+                            print(f"هشدار: ترجمهٔ متن دستی ناموفق بود "
+                                  f"({type(exc).__name__}); متن با زبانِ خودش "
+                                  f"چاپ می‌شود.")
+                            meta["lang"] = found_lang
+                            meta["translation_failed"] = True
                     return content, norm, meta
 
     failures = []
 
     def make_validator():
         def validate(text):
-            ok, reason = validate_candidate_text(client, models, want_title,
-                                                 want_author, text)
+            try:
+                ok, reason = validate_candidate_text(client, models, want_title,
+                                                     want_author, text)
+            except Exception as exc:
+                # بدونِ داوری هم می‌توان کتاب ساخت؛ رد کردنِ بی‌دلیل بدتر است.
+                print(f"    داوری متن ممکن نشد ({type(exc).__name__}); "
+                      f"متن پذیرفته می‌شود.")
+                return True
             print(f"    داوری متن: {'✓ پذیرفته' if ok else '✗ رد شد'} — {reason}")
             if not ok:
                 failures.append(reason)
@@ -964,8 +1008,17 @@ def get_source_text(client, model_name: str, raw_title: str, target_lang: str,
         if found_lang != target_lang:
             print(f"متنِ پیداشده {found_lang} است و کتاب باید {target_lang} باشد؛ "
                   f"در حال ترجمه و پولیش با Gemini ...")
-            text = translate_text(client, models, text, target_lang)
-            meta["translated"] = True
+            try:
+                text = translate_text(client, models, text, target_lang)
+                meta["translated"] = True
+            except Exception as exc:
+                # ترجمه نشد؟ کتاب با متنِ اصلی ساخته می‌شود، نه اینکه اصلاً
+                # ساخته نشود.
+                print(f"هشدار: ترجمه ناموفق بود ({type(exc).__name__}: {exc}); "
+                      f"کتاب با زبانِ اصلیِ متن ساخته می‌شود.")
+                meta["lang"] = found_lang
+                meta["translated"] = False
+                meta["translation_failed"] = True
         return text, norm, meta
 
     # ۲) Project Gutenberg
@@ -999,6 +1052,16 @@ def get_source_text(client, model_name: str, raw_title: str, target_lang: str,
     )
     if raw_text:
         return finish(raw_text, meta)
+
+    # ۵) آخرین سنگر: بازگوییِ کتاب توسط خودِ مدل از روی عنوان و نویسنده،
+    #    تا کاربر دست‌خالی برنگردد و PDF ساخته شود.
+    retold = write_retelling(client, models, want_title, want_author, target_lang)
+    if retold and len(retold.strip()) > 400:
+        print("متنِ کتاب از هیچ منبعی پیدا نشد؛ بازگوییِ هوش مصنوعی استفاده شد.")
+        return normalize_text(retold), norm, {
+            "source": "ai_retelling", "lang": target_lang,
+            "translated": False,
+        }
 
     detail = ("\nدلایل رد شدن کاندیداها:\n  - " + "\n  - ".join(failures[-5:])
               if failures else "")
